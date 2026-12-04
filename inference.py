@@ -18,9 +18,9 @@ Two typical entry points:
   Sentinel-2 L2A bands 1--12 (B01--B12). Suitable when you already have the
   imagery on disk or when running against many AOIs sequentially.
 
-The model architecture is reconstructed exactly as in ``step2_train_test.py``:
+The model architecture is reconstructed exactly as in ``dl_bathy/train.py``:
 smp.DeepLabV3Plus with a 12-band input head and an ImageNet-pretrained
-encoder (default: tu-convnext_large). Only the weights change with each
+encoder (default: resnet50). Only the weights change with each
 release published to the Hub.
 """
 from __future__ import annotations
@@ -43,20 +43,23 @@ from dl_bathy.config import SPLIT_DEFAULTS
 #: Default HF Hub repository holding published DL_bathy checkpoints.
 #: Weights are versioned there; update the ``revision`` argument to pin to a
 #: specific release.
-#: TEMPORARY: weights are published at Amy5133/dl-bathy-weights pending a
-#: transfer to the buckai-observatory org on Hugging Face (needs org access
-#: there first). Update back to "buckai-observatory/dl-bathy-weights" once
-#: that transfer happens -- HF's repo move preserves all files, so this is
-#: the only line that needs to change.
-HF_DEFAULT_REPO_ID = "Amy5133/dl-bathy-weights"
+#: The repository moved from Amy5133/dl-bathy-weights to the BuckAI
+#: Observatory organization in November 2026; Hugging Face redirects the
+#: old name, so older releases that use it keep working.
+HF_DEFAULT_REPO_ID = "BuckAIObservatory/dl-bathy-weights"
 
-#: Default checkpoint filename inside the HF repo. Matches the filename that
-#: step2_train_test.py writes at end-of-training.
-HF_DEFAULT_FILENAME = "deeplabv3_bathy_final.pth"
+#: Default checkpoint inside the HF repo: the ResNet-50 model, which had the
+#: lowest test RMSE within the training regions in Hsu & Moortgat (2026,
+#: Remote Sensing 18, 1768; Table 2), is close to the best in cross-regional
+#: transfer (Table 4), and is about five times smaller than ConvNeXt-Large.
+#: Each encoder's checkpoint is ``<folder>/deeplabv3_bathy_final.pth``, the
+#: filename dl_bathy/train.py writes at end-of-training; the ConvNeXt-Large
+#: checkpoint (the default before v0.2.0) is at the repository root.
+HF_DEFAULT_FILENAME = "resnet50/deeplabv3_bathy_final.pth"
 
 #: Encoder backbone used by the reference checkpoint. Same string accepted by
-#: ``step2_train_test.py``'s ``Model_mode``. Passed straight through to smp.
-DEFAULT_ENCODER = "tu-convnext_large"
+#: ``dl_bathy/train.py``'s ``Model_mode``. Passed straight through to smp.
+DEFAULT_ENCODER = "resnet50"
 
 # DeepLabV3+ encoder output stride: input height and width must be multiples of it.
 _OUTPUT_STRIDE = 16
@@ -64,7 +67,7 @@ _OUTPUT_STRIDE = 16
 #: Explicit Sentinel-2 L2A band list to fetch via geoai-datacubes. Must be
 #: passed explicitly -- geoai-datacubes' bands=None default for Sentinel-2
 #: only resolves to ["B04", "B08", "SCL", "AOT", "WVP"] (5 bands), not the
-#: full spectral stack this model expects. Matches step1_splitting.py's
+#: full spectral stack this model expects. Matches dl_bathy/split.py's
 #: _S2_BANDS so fetched scenes have the same 13-band layout (B01-B12 + SCL)
 #: the training pipeline uses.
 S2_BANDS = ["B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08",
@@ -76,7 +79,7 @@ S2_BANDS = ["B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08",
 # ----------------------------------------------------------------------------
 
 def _resolve_encoder(encoder_name: str) -> str:
-    """Map aliases used in step2_train_test.py to smp encoder strings."""
+    """Map aliases used in dl_bathy/train.py to smp encoder strings."""
     mode_map = {
         "efficientnet-b4":       "efficientnet-b4",
         "convnext":              "tu-convnext_large",
@@ -100,8 +103,8 @@ def build_model(encoder_name: str = DEFAULT_ENCODER,
                 device: Union[str, torch.device, None] = None) -> nn.Module:
     """Reconstruct the DL_bathy DeepLabV3+ architecture (no weights loaded).
 
-    Matches the exact call in ``step2_train_test.py``'s ``load_model``, minus
-    the training-only bits (optimiser, scheduler, gradient scaler). Encoder
+    Matches the exact call in ``dl_bathy/train.py``'s ``load_model``, minus
+    the training-only bits (optimiser, scheduler). Encoder
     weights are set to ``None`` because a checkpoint is expected to overwrite
     them shortly; there is no reason to spend the download budget on ImageNet
     weights that will be discarded on the next line.
@@ -199,7 +202,7 @@ def load_model(
     if isinstance(state, dict) and "state_dict" in state:
         state = state["state_dict"]
     # Handle checkpoints saved from DataParallel-wrapped models (prefixed
-    # with "module."), which is how step2_train_test.py saves them when
+    # with "module."), which is how dl_bathy/train.py saves them when
     # trained on multiple GPUs.
     if any(k.startswith("module.") for k in state.keys()):
         state = {k[len("module."):]: v for k, v in state.items()}
@@ -365,10 +368,11 @@ def predict_from_geoai_datacubes(
         Fraction ``[0..1]`` passed through to geoai-datacubes.
     resolution : int
         Output pixel size in metres. Matches the ``FETCH_RESOLUTION_M``
-        parameter in ``step1_splitting.py``.
+        parameter in ``dl_bathy/split.py``.
     save_folder : str
-        Where geoai-datacubes writes the fetched scene folder. Local disk
-        only; not uploaded anywhere.
+        Local folder for the fetched scenes; nothing is uploaded. Each call
+        writes into a new subfolder (``fetch-<date>-<time>-<random>``), so a
+        scene left there by an earlier call is never used by mistake.
     device : str | torch.device | None
         Compute device; defaults to CUDA > MPS > CPU.
     water_only : bool
@@ -395,11 +399,19 @@ def predict_from_geoai_datacubes(
         ) from e
     import glob
     import os
+    import tempfile
+    import time
     import rasterio
 
     if model is None:
         model = load_model(device=device)
 
+    # geoai-datacubes names scene folders by mission, date and scene, so a
+    # folder from an earlier call (another AOI or time range) could otherwise
+    # be taken for this call's scene. Fetch into a new subfolder instead.
+    os.makedirs(save_folder, exist_ok=True)
+    run_folder = tempfile.mkdtemp(prefix=time.strftime("fetch-%Y%m%d-%H%M%S-"),
+                                  dir=save_folder)
     fetch_sentinel_data(
         mission="Sentinel-2",
         bands=S2_BANDS,   # explicit 13-band L2A list; see S2_BANDS docstring
@@ -407,18 +419,18 @@ def predict_from_geoai_datacubes(
         roi=aoi,
         provider="earthsearch",
         resolution=resolution,
-        save_folder=save_folder,
+        save_folder=run_folder,
         max_cloud_coverage=max_cloud_coverage,
     )
 
     # Locate the multi-band GeoTIFF that geoai-datacubes wrote. Its filename
     # convention is <Mission>_full_size.tiff under a scene-id folder.
     matches = sorted(glob.glob(
-        os.path.join(save_folder, "*", "Sentinel-2_full_size.tiff")
+        os.path.join(run_folder, "*", "Sentinel-2_full_size.tiff")
     ))
     if not matches:
         raise RuntimeError(
-            f"No Sentinel-2 scene written under {save_folder!r}; check the "
+            f"No Sentinel-2 scene written under {run_folder!r}; check the "
             "AOI / time range / cloud filter."
         )
     scene_path = matches[-1]

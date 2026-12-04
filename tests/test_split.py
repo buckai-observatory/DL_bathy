@@ -3,10 +3,11 @@ import random
 import numpy as np
 import pytest
 import rasterio
+import yaml
 
 from dl_bathy.cli import main
 from dl_bathy.patch_io import read_patch_tif
-from dl_bathy.split import (assign_split, balance_metadata_by_depth,
+from dl_bathy.split import (assign_split, augment_folder_tifs, balance_metadata_by_depth,
                                 extract_patches_no_nans_gen)
 
 
@@ -72,10 +73,35 @@ def test_sdb_split_end_to_end(scene):
     valid_depth = y[mask > 0]
     assert np.all(valid_depth <= -1) and np.all(valid_depth >= -25.01)
     assert np.all(np.isfinite(X))                                 # log-scaled reflectance
-    assert (data / "cloud_removal_counts.csv").read_text().splitlines()[1] == "20230501,400"
+    assert (data / "cloud_removal_counts.csv").read_text().splitlines() == [
+        "Date,Non_water_pixels_masked", "20230501,400"]
 
 
-def test_custom_tide_grid_is_added_to_depths(scene):
+def test_rerunning_split_does_not_augment_augmented_patches(scene):
+    """A second `sdb split` into the same output_dir must not rotate the _rot*/_flip files again (#34)."""
+    data = scene.parent / "Data"
+    assert main(["split", "--config", str(scene)]) == 0
+    first = sorted(p.name for p in (data / "train_aug").glob("*.tif"))
+    assert main(["split", "--config", str(scene)]) == 0
+    second = sorted(p.name for p in (data / "train_aug").glob("*.tif"))
+    assert second == first
+    assert not any("_rot90_" in name or "_flip_" in name for name in second)
+    assert len(second) == 5 * len(list((data / "train").glob("*.tif")))
+
+
+def test_augment_folder_tifs_only_augments_the_given_files(tmp_path):
+    from tests.conftest import write_tif
+    for name in ("a.tif", "b.tif"):
+        write_tif(tmp_path / name, np.arange(16, dtype="float32").reshape(4, 4), "float32")
+    augment_folder_tifs(str(tmp_path), rotations=(90,), flip=True, files=["a.tif"])
+    assert sorted(p.name for p in tmp_path.glob("*.tif")) == ["a.tif", "a_flip.tif", "a_rot90.tif", "b.tif"]
+    with rasterio.open(tmp_path / "a_rot90.tif") as src:
+        np.testing.assert_array_equal(src.read(1), np.rot90(np.arange(16).reshape(4, 4)))
+
+
+def test_custom_tide_grid_is_subtracted_from_depths(scene):
+    # A +1.5 m tide (sea 1.5 m above mean sea level) makes every pixel 1.5 m
+    # deeper below the sea surface, i.e. 1.5 m more negative (#47).
     import yaml
     from tests.conftest import write_tif, SIZE
     cfg = yaml.safe_load(scene.read_text())
@@ -84,9 +110,12 @@ def test_custom_tide_grid_is_added_to_depths(scene):
     # Acquisition 2023-05-01 02:30:00 -> tide_20230501_023000.tif
     write_tif(scene.parent / "tide" / "tide_20230501_023000.tif", np.full((SIZE, SIZE), 1.5), "float32")
     assert main(["split", "--config", str(scene)]) == 0
-    _, y, mask, _ = read_patch_tif(next((scene.parent / "Data" / "train").glob("*.tif")))
-    valid = y[mask > 0]
-    assert valid.max() <= -1 + 1.5 + 1e-4 and valid.min() >= -25 + 1.5 - 1e-3
+    patches = sorted((scene.parent / "Data").glob("*/*.tif"))
+    assert patches
+    valid = np.concatenate([y[m > 0] for _, y, m, _ in map(read_patch_tif, patches)])
+    # LiDAR spans -1 m to -25 m; with the tide subtracted it spans -2.5 m to -26.5 m.
+    assert -2.5 - 0.5 < valid.max() <= -2.5 + 1e-4
+    assert valid.min() >= -26.5 - 1e-3
 
 
 def test_geoai_datacubes_scene_uses_acquisition_time_from_userdata(scene):
@@ -112,6 +141,9 @@ def test_geoai_datacubes_scene_uses_acquisition_time_from_userdata(scene):
     assert files
     _, y, mask, _ = read_patch_tif(files[0])
     assert y[mask > 0].max() <= -1 + 1.5 + 1e-4
+    # The date comes from the folder name, not from 'full' in the file name (#36).
+    counts = (scene.parent / "Data" / "cloud_removal_counts.csv").read_text().splitlines()
+    assert counts == ["Date,Non_water_pixels_masked", "20230501,400"]
 
 
 def test_scene_acquisition_datetime_fallbacks(tmp_path):
@@ -158,6 +190,7 @@ def test_pytmd_tide_grid_queries_lon_lat_for_projected_scene(tmp_path, monkeypat
     fake = types.ModuleType("pyTMD")
     fake.compute = types.SimpleNamespace(tide_elevations=tide_elevations)
     monkeypatch.setitem(sys.modules, "pyTMD", fake)
+    monkeypatch.setitem(sys.modules, "h5py", types.ModuleType("h5py"))
 
     _, tide = generate_tide_grid(str(tmp_path / "s.tif"), datetime(2023, 5, 1, 2, 30),
                                  str(tmp_path / "tide"))
@@ -178,3 +211,161 @@ def test_pytmd_tide_grid_queries_lon_lat_for_projected_scene(tmp_path, monkeypat
     expected = (0.1 * np.array(plon) + 0.01 * np.array(plat)).reshape(6, 6)
     assert tide.shape == (6, 6)
     np.testing.assert_allclose(tide, expected, atol=1e-4)
+
+
+def test_sdb_split_fails_when_every_scene_fails(scene, capsys):
+    # Every scene is unreadable as a Sentinel-2 cube, so no patches are written:
+    # `sdb split` must report it and exit non-zero instead of succeeding (#35).
+    from tests.conftest import write_tif, SIZE
+    src = next((scene.parent / "s2").glob("*.tif"))
+    write_tif(src, np.ones((2, SIZE, SIZE)), "uint16")
+    assert main(["split", "--config", str(scene)]) == 1
+    captured = capsys.readouterr()
+    assert "1 found, 0 with patches, 1 failed" in captured.out
+    assert "No patches were written" in captured.err
+    assert "Insufficient bands" in captured.err
+
+
+def test_split_run_raises_when_no_scene_has_patches(scene):
+    import yaml
+    from dl_bathy.config import load_config
+    from dl_bathy.split import NoPatchesError, run
+    from tests.conftest import write_tif, SIZE
+    src = next((scene.parent / "s2").glob("*.tif"))
+    write_tif(src, np.ones((2, SIZE, SIZE)), "uint16")
+    with pytest.raises(NoPatchesError, match="1 failed"):
+        run(load_config(str(scene), "split"))
+
+
+def test_sdb_split_succeeds_and_reports_when_only_some_scenes_fail(scene, capsys):
+    from tests.conftest import write_tif, SIZE
+    write_tif(scene.parent / "s2" / "S2_2023-05-02_02-30-00_broken.tif",
+              np.ones((2, SIZE, SIZE)), "uint16")
+    assert main(["split", "--config", str(scene)]) == 0
+    out = capsys.readouterr().out
+    assert "2 found, 1 with patches, 1 failed" in out
+    assert "failed: " in out and "broken.tif: Insufficient bands" in out
+
+
+def test_cloud_counts_keep_their_dates_when_an_earlier_scene_fails(scene):
+    # The broken scene sorts first and fails before its mask is counted: the
+    # one row must keep the date of the scene it was counted for (#36).
+    from tests.conftest import write_tif, SIZE
+    write_tif(scene.parent / "s2" / "S2_2023-04-30_02-30-00_broken.tif",
+              np.ones((2, SIZE, SIZE)), "uint16")
+    assert main(["split", "--config", str(scene)]) == 0
+    counts = (scene.parent / "Data" / "cloud_removal_counts.csv").read_text().splitlines()
+    assert counts == ["Date,Non_water_pixels_masked", "20230501,400"]
+
+
+def test_split_overlays_colour_every_split_including_test(scene, monkeypatch):
+    # Issue #38: the unbalanced overlay had no colour map for 'test', so
+    # test patches were not drawn.
+    import dl_bathy.split as split
+    calls = []
+    monkeypatch.setattr(split, "_split_overlay",
+                        lambda lidar, metas, mask, cmaps, title, out_path, dpi: calls.append((metas, cmaps, title)))
+    assert main(["split", "--config", str(scene)]) == 0
+    assert calls
+    for metas, cmaps, title in calls:
+        assert set(cmaps) == set(metas) == {"train", "val", "test"}
+        assert "Test" in title
+
+
+def test_split_with_a_missing_lidar_file_fails_cleanly_before_creating_folders(scene, capsys):
+    # Issue #58: a missing reference raster created Data/ folders and then
+    # died with a raw RasterioIOError traceback.
+    cfg = yaml.safe_load(scene.read_text())
+    cfg["split"]["lidar_file"] = "does_not_exist.tif"
+    scene.write_text(yaml.safe_dump(cfg))
+    assert main(["split", "--config", str(scene)]) == 1
+    assert "lidar_file not found" in capsys.readouterr().err
+    assert not (scene.parent / "Data").exists()
+
+
+# --- Issue #59 ----------------------------------------------------------------
+
+@pytest.mark.parametrize("train_ratio, val_ratio, expected", [
+    (1.0, 0.0, "train"), (0.0, 1.0, "val"), (0.0, 0.0, "test")])
+def test_assign_split_keeps_every_patch_when_one_split_is_used(train_ratio, val_ratio, expected):
+    # With a single split there is no train/test leakage to prevent, so no
+    # patch near a block edge may be buffered out (None).
+    coords = [(r, c, r + 64, c + 64) for r in range(0, 512, 32) for c in range(0, 512, 32)]
+    assert {assign_split(xy, "consistent_spatial", train_ratio, val_ratio) for xy in coords} == {expected}
+
+
+def test_assign_split_still_buffers_when_splits_are_mixed():
+    coords = [(r, c, r + 64, c + 64) for r in range(0, 512, 32) for c in range(0, 512, 32)]
+    assert None in {assign_split(xy, "consistent_spatial", 0.7, 0.15) for xy in coords}
+
+
+def test_mean_depth_of_a_patch_without_finite_labels_is_nan_without_warning(recwarn):
+    from dl_bathy.split import _mean_depth
+    y = np.full((4, 4), np.nan, dtype="float32")
+    assert np.isnan(_mean_depth(y, np.ones((4, 4))))
+    assert not [w for w in recwarn if "empty slice" in str(w.message)]
+    y[0, 0] = -3.0
+    assert _mean_depth(y, np.ones((4, 4))) == -3.0
+
+
+def test_patch_transform_matches_the_affine_composition(tmp_path):
+    from rasterio.transform import Affine
+    from dl_bathy.patch_io import save_patches_from_metadata
+    base = Affine(10.0, 0.0, 500000.0, 0.0, -10.0, 8400000.0)
+    patch = tmp_path / "p.npz"
+    np.savez_compressed(patch, X=np.zeros((12, 8, 8), "float32"),
+                        y=np.zeros((8, 8), "float32"), M=np.ones((8, 8), "float32"))
+    save_patches_from_metadata([{"path": str(patch), "coords": (16, 24, 24, 32)}], str(tmp_path / "out"),
+                               base, "EPSG:32755", "20200819", "scene.tif", "train")
+    with rasterio.open(next((tmp_path / "out").glob("*.tif"))) as src:
+        assert src.transform == Affine(10.0, 0.0, 500240.0, 0.0, -10.0, 8399840.0)
+
+
+# --- Issue #77 ----------------------------------------------------------------
+
+def test_split_without_tide_model_files_fails_before_fetching(scene, tmp_path, monkeypatch, capsys):
+    # Without the EOT20 files, sdb split fetched the scenes first and then
+    # failed with only a file path. It must now stop before any fetch or folder.
+    pytest.importorskip("pyTMD")
+    pytest.importorskip("h5py")
+    import dl_bathy.split as split
+    fetched = []
+    monkeypatch.setattr(split, "find_sentinel_files", lambda cfg: fetched.append(1) or [])
+    (tmp_path / "empty_tides").mkdir()
+    cfg = yaml.safe_load(scene.read_text())
+    cfg["split"].update(TIDE_SOURCE="pytmd", TIDE_MODEL_DIRECTORY="empty_tides")
+    scene.write_text(yaml.safe_dump(cfg))
+    assert main(["split", "--config", str(scene)]) == 1
+    err = capsys.readouterr().err
+    assert "sdb split: error:" in err
+    for text in ("EOT20", "empty_tides", "https://doi.org/10.17882/79489",
+                 "TIDE_SOURCE: none", "TIDE_SOURCE: custom"):
+        assert text in err
+    assert not fetched
+    assert not (scene.parent / "Data").exists()
+
+
+@pytest.mark.parametrize("missing", ["pyTMD", "h5py"])
+def test_split_without_pytmd_fails_before_fetching(scene, monkeypatch, capsys, missing):
+    # h5py: pyTMD reads EOT20 through h5netcdf, which fails without it.
+    import builtins
+    import types
+    import dl_bathy.split as split
+    real_import = builtins.__import__
+
+    def no_pytmd(name, *args, **kwargs):
+        if name == missing:
+            raise ImportError(f"No module named '{missing}'")
+        if name in ("pyTMD", "h5py"):
+            return types.ModuleType(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_pytmd)
+    monkeypatch.setattr(split, "find_sentinel_files", lambda cfg: pytest.fail("fetched scenes"))
+    cfg = yaml.safe_load(scene.read_text())
+    cfg["split"]["TIDE_SOURCE"] = "pytmd"
+    scene.write_text(yaml.safe_dump(cfg))
+    assert main(["split", "--config", str(scene)]) == 1
+    err = capsys.readouterr().err
+    assert "requires the pyTMD and h5py packages" in err and missing in err
+    assert not (scene.parent / "Data").exists()

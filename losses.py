@@ -4,9 +4,9 @@
 losses.py
 =========
 Masked, depth-aware loss functions for satellite-derived bathymetry (SDB)
-training. Extracted from step2_train_test.py so they can be unit-tested
-without importing the heavier GDAL / rasterio / GEE dependencies used
-elsewhere in the pipeline.
+training. Extracted from the training code (dl_bathy/train.py) so they can be
+unit-tested without importing the heavier rasterio / geoai-datacubes
+dependencies used elsewhere in the pipeline.
 
 Each function takes a prediction tensor, a target tensor, and a boolean
 (or 0/1) validity mask of the same shape, and returns a tuple of
@@ -39,9 +39,17 @@ def masked_sum_abs_and_count(pred, target, mask):
     return mae, n_valid
 
 
-def masked_sum_rpe_and_count(pred, target, mask, eps=1e-6):
-    """Sum of relative percentage errors over valid pixels."""
+def masked_sum_rpe_and_count(pred, target, mask, eps=1e-6, min_depth=0.0):
+    """Sum of relative percentage errors over valid pixels.
+
+    Pixels with ``|target| < min_depth`` are left out (their relative error is
+    unbounded near zero depth). The default, 0, keeps every valid pixel, as
+    the RPE training loss always has; the logged RPE metric uses 0.01 m, as in
+    Hsu & Moortgat (2026). The returned count is the number of pixels used.
+    """
     mask_bool = mask.bool()
+    if min_depth > 0:
+        mask_bool = mask_bool & (torch.abs(target) >= min_depth)
     n_valid   = mask_bool.sum()
     if n_valid == 0:
         return torch.tensor(0.0, device=pred.device), torch.tensor(0.0, device=pred.device)

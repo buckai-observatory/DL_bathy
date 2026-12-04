@@ -37,8 +37,9 @@ try:
     import segmentation_models_pytorch as smp
 except ImportError as e:  # pragma: no cover - exercised only without the [train] extra
     raise ImportError(
-        "`sdb train` needs PyTorch and segmentation-models-pytorch: "
-        "pip install 'dl-bathy[train]'"
+        "`sdb train` needs PyTorch and segmentation-models-pytorch. In a clone "
+        "of DL_bathy run `pip install -e \".[train]\"`, or install from GitHub "
+        "with `pip install \"dl-bathy[train] @ git+https://github.com/buckai-observatory/DL_bathy\"`."
     ) from e
 
 from .patch_io import read_patch_tif
@@ -57,7 +58,11 @@ def set_reproducible(seed=42):
     torch.cuda.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
     torch.backends.cudnn.deterministic = True
-    torch.backends.cudnn.benchmark     = True
+    # benchmark=True lets cuDNN pick algorithms per run, which can differ
+    # between runs and undo deterministic=True.
+    torch.backends.cudnn.benchmark     = False
+    # Warn (rather than fail) when an operation has no deterministic version.
+    torch.use_deterministic_algorithms(True, warn_only=True)
 
 
 # =============================================================================
@@ -160,6 +165,18 @@ def build_deeplab_head(n_in=256, n_out=1, activation="linear"):
     return nn.Sequential(*layers)
 
 
+def default_num_workers():
+    """DataLoader workers when ``num_workers`` is null: SLURM_CPUS_PER_TASK if
+    set, otherwise the CPU count capped at 8 (asking for more workers than
+    cores only makes PyTorch warn)."""
+    return int(os.environ.get("SLURM_CPUS_PER_TASK", min(os.cpu_count() or 1, 8)))
+
+
+#: Depths shallower than this (m) are left out of the logged RPE metric, whose
+#: relative error is unbounded near zero depth (Hsu & Moortgat 2026: RPE for Z > 0.01 m).
+RPE_MIN_DEPTH = 0.01
+
+
 def load_model(Model_mode, device, lr=1e-4, reduce_lr_patience=5, output_activation=None,
                encoder_weights="imagenet"):
     """
@@ -181,7 +198,7 @@ def load_model(Model_mode, device, lr=1e-4, reduce_lr_patience=5, output_activat
 
     Returns
     -------
-    model, optimizer, scheduler, scaler
+    model, optimizer, scheduler
     """
     mode_map = {
         "efficientnet-b4":       "efficientnet-b4",
@@ -196,6 +213,12 @@ def load_model(Model_mode, device, lr=1e-4, reduce_lr_patience=5, output_activat
     encoder = mode_map.get(Model_mode.lower())
     if encoder is None:
         raise ValueError(f"Unknown Model_mode: '{Model_mode}'")
+
+    if encoder.startswith("tu-") and encoder_weights is not None and not isinstance(encoder_weights, bool):
+        # smp wants True (not "imagenet") for timm universal encoders and warns
+        # otherwise (issue #78). It loads the same pretrained weights either way:
+        # the timm encoder is pretrained whenever encoder_weights is not None.
+        encoder_weights = True
 
     print(f"Initialising DeepLabV3+ with encoder: {encoder}")
     model = smp.DeepLabV3Plus(
@@ -212,8 +235,7 @@ def load_model(Model_mode, device, lr=1e-4, reduce_lr_patience=5, output_activat
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=reduce_lr_patience)
-    scaler    = torch.cuda.amp.GradScaler(enabled=True)
-    return model, optimizer, scheduler, scaler
+    return model, optimizer, scheduler
 
 # =============================================================================
 # DATA HELPERS
@@ -238,6 +260,7 @@ def filter_valid_patches(file_list, min_valid_ratio=0.1):
     (depth) for files without a mask band.
     """
     valid_files = []
+    unreadable  = 0
     print(f"Filtering {len(file_list)} patches (min_valid_ratio={min_valid_ratio})...")
     for f in file_list:
         try:
@@ -251,8 +274,10 @@ def filter_valid_patches(file_list, min_valid_ratio=0.1):
                 if valid_pixels / band.size >= min_valid_ratio:
                     valid_files.append(f)
         except Exception:
-            pass  # Skip corrupt/unreadable files silently
+            unreadable += 1  # Skip corrupt/unreadable files, but report how many
     print(f"Retained {len(valid_files)} / {len(file_list)} patches.")
+    if unreadable:
+        print(f"[WARN] Skipped {unreadable} unreadable patch file(s).")
     return valid_files
 
 
@@ -289,7 +314,10 @@ def calculate_binary_metrics(y_true, y_pred, threshold):
 
     Returns
     -------
-    dict with keys: TP, TN, FP, FN, Precision, Recall, F1_Score, Accuracy
+    dict with keys: TP, TN, FP, FN, Precision, Recall, F1_Score, Accuracy.
+    A metric that is undefined because its denominator is zero (e.g. Precision
+    and Recall when no pixel is deep in either y_true or y_pred, as when the
+    test set has a single depth class) is NaN rather than 0.
     """
     valid = ~np.isnan(y_true)
     y_t   = y_true[valid]
@@ -303,10 +331,10 @@ def calculate_binary_metrics(y_true, y_pred, threshold):
     FP = np.sum(~pos_true &  pos_pred)
     FN = np.sum( pos_true & ~pos_pred)
 
-    precision = TP / (TP + FP + 1e-8)
-    recall    = TP / (TP + FN + 1e-8)
-    f1        = 2 * precision * recall / (precision + recall + 1e-8)
-    accuracy  = (TP + TN) / (TP + TN + FP + FN + 1e-8)
+    precision = TP / (TP + FP + 1e-8) if TP + FP else np.nan
+    recall    = TP / (TP + FN + 1e-8) if TP + FN else np.nan
+    f1        = 2 * precision * recall / (precision + recall + 1e-8)  # NaN if either is NaN
+    accuracy  = (TP + TN) / (TP + TN + FP + FN + 1e-8) if TP + TN + FP + FN else np.nan
 
     return {
         'TP': int(TP), 'TN': int(TN), 'FP': int(FP), 'FN': int(FN),
@@ -330,7 +358,7 @@ class BathyDataset(Dataset):
       mask_tensor : (1, H, W)  float32 – 1 for pixels used in loss, 0 otherwise
     """
 
-    def __init__(self, file_list, params, is_train=False):
+    def __init__(self, file_list, params):
         self.file_list       = file_list
         self.params          = params
         self.depth_threshold = abs(params["depth_threshold"])
@@ -355,9 +383,7 @@ class BathyDataset(Dataset):
         try:
             X, y, mask, _ = read_patch_tif(file_path)
         except Exception as e:
-            print(f"[ERROR] Cannot read {file_path}: {e}. Returning zeros.")
-            H, W = 256, 256
-            return torch.zeros(12, H, W), torch.zeros(1, H, W), torch.zeros(1, H, W)
+            raise RuntimeError(f"Cannot read patch {file_path}: {e}") from e
 
         # Exclude pixels outside the target depth range. `condition` marks
         # pixels to EXCLUDE, so 'shallow' (train on |y| < threshold) must
@@ -376,7 +402,7 @@ class BathyDataset(Dataset):
             for b in range(X.shape[0]):
                 rng    = self.bmaxs[b] - self.bmins[b] + 1e-8
                 X[b]  = (X[b] - self.bmins[b]) / rng
-        # Note: "Log_band" is pre-applied in step1_splitting.py; no action needed here.
+        # Note: "Log_band" is pre-applied by `sdb split` (dl_bathy/split.py); no action needed here.
 
         # Replace NaN/Inf with 0 before tensor conversion (mask ensures they are ignored in loss)
         X      = np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
@@ -416,8 +442,7 @@ def run(cfg):
 
     num_workers = cfg["num_workers"]
     if num_workers is None:
-        # Defaults to SLURM_CPUS_PER_TASK if set, otherwise 16
-        num_workers = int(os.environ.get("SLURM_CPUS_PER_TASK", 16))
+        num_workers = default_num_workers()
 
     skip = {"TrainingDataPath", "base_dir", "seed", "dpi", "num_workers"}
     params = {k: v for k, v in cfg.items() if k not in skip}
@@ -513,16 +538,17 @@ def _train(params, TrainingDataPath, LiDAR_Model, seed, dpi, startime):
     g = torch.Generator()
     g.manual_seed(seed)
 
-    train_ds     = BathyDataset(train_files, params, is_train=True)
-    val_ds       = BathyDataset(val_files,   params, is_train=False)
-    train_loader = DataLoader(train_ds, batch_size=params["batch_size"], shuffle=True,  num_workers=params["num_workers"], generator=g, pin_memory=True, drop_last=True)
-    val_loader   = DataLoader(val_ds,   batch_size=params["batch_size"], shuffle=False, num_workers=params["num_workers"], pin_memory=True)
+    train_ds     = BathyDataset(train_files, params)
+    val_ds       = BathyDataset(val_files,   params)
+    pin_memory   = device.type == "cuda"  # pinning only helps (and only works without a warning) on CUDA
+    train_loader = DataLoader(train_ds, batch_size=params["batch_size"], shuffle=True,  num_workers=params["num_workers"], generator=g, pin_memory=pin_memory, drop_last=True)
+    val_loader   = DataLoader(val_ds,   batch_size=params["batch_size"], shuffle=False, num_workers=params["num_workers"], pin_memory=pin_memory)
     print("DataLoaders ready.")
 
     # -------------------------------------------------------------------------
     # 4. Model, optimiser, scheduler
     # -------------------------------------------------------------------------
-    model, optimizer, scheduler, scaler = load_model(
+    model, optimizer, scheduler = load_model(
         params["Model_mode"], device,
         lr=params["lr"],
         reduce_lr_patience=params["reduce_lr_patience"],
@@ -553,7 +579,7 @@ def _train(params, TrainingDataPath, LiDAR_Model, seed, dpi, startime):
         for epoch in range(1, params["num_epochs"] + 1):
             model.train()
             sse_total = mae_total = rpe_total = swf_wse_total = 0.0
-            valid_pixels          = 0
+            valid_pixels = rpe_pixels = 0
             train_skipped_batches = 0
 
             for xb, yb, mb in train_loader:
@@ -591,12 +617,13 @@ def _train(params, TrainingDataPath, LiDAR_Model, seed, dpi, startime):
                 # --- Accumulate all metrics for logging ---
                 sse_b,     n_b = masked_sum_sse_and_count(out, yb, mb)
                 mae_b,     _   = masked_sum_abs_and_count(out, yb, mb)
-                rpe_b,     _   = masked_sum_rpe_and_count(out, yb, mb)
+                rpe_b,  rpe_n  = masked_sum_rpe_and_count(out, yb, mb, min_depth=RPE_MIN_DEPTH)
                 swf_wse_b, _   = masked_sum_swf_and_count(out, yb, mb, params["SWF_beta"], params["SWF_Z0"])
 
                 sse_total     += sse_b.item()
                 mae_total     += mae_b.item()
                 rpe_total     += rpe_b.item()
+                rpe_pixels    += rpe_n.item()
                 swf_wse_total += swf_wse_b.item()
                 valid_pixels  += n_b.item()
 
@@ -604,13 +631,13 @@ def _train(params, TrainingDataPath, LiDAR_Model, seed, dpi, startime):
             vp = valid_pixels
             train_rmse     = (sse_total     / vp) ** 0.5 if vp > 0 else float("nan")
             train_mae      = (mae_total     / vp)        if vp > 0 else float("nan")
-            train_rpe_avg  = (rpe_total     / vp) * 100  if vp > 0 else float("nan")
+            train_rpe_avg  = (rpe_total / rpe_pixels) * 100 if rpe_pixels > 0 else float("nan")
             train_swf_rmse = (swf_wse_total / vp) ** 0.5 if vp > 0 else float("nan")
 
             # --- Validation ---
             model.eval()
             val_sse = val_mae = val_rpe = val_swf_wse = 0.0
-            val_pix = val_skipped_batches = 0
+            val_pix = val_rpe_pix = val_skipped_batches = 0
 
             for xb, yb, mb in val_loader:
                 xb, yb, mb = xb.to(device), yb.to(device), mb.to(device)
@@ -624,7 +651,7 @@ def _train(params, TrainingDataPath, LiDAR_Model, seed, dpi, startime):
 
                 s, n   = masked_sum_sse_and_count(out, yb, mb)
                 m, _   = masked_sum_abs_and_count(out, yb, mb)
-                r, _   = masked_sum_rpe_and_count(out, yb, mb)
+                r, rn  = masked_sum_rpe_and_count(out, yb, mb, min_depth=RPE_MIN_DEPTH)
                 sw, _  = masked_sum_swf_and_count(out, yb, mb, params["SWF_beta"], params["SWF_Z0"])
 
                 if n.item() < 1e-6:
@@ -634,13 +661,14 @@ def _train(params, TrainingDataPath, LiDAR_Model, seed, dpi, startime):
                 val_sse     += s.item()
                 val_mae     += m.item()
                 val_rpe     += r.item()
+                val_rpe_pix += rn.item()
                 val_swf_wse += sw.item()
                 val_pix     += n.item()
 
             vp2 = val_pix
             val_rmse     = (val_sse     / vp2) ** 0.5 if vp2 > 0 else float("nan")
             val_mae_avg  = (val_mae     / vp2)        if vp2 > 0 else float("nan")
-            val_rpe_avg  = (val_rpe     / vp2) * 100  if vp2 > 0 else float("nan")
+            val_rpe_avg  = (val_rpe / val_rpe_pix) * 100 if val_rpe_pix > 0 else float("nan")
             val_swf_rmse = (val_swf_wse / vp2) ** 0.5 if vp2 > 0 else float("nan")
 
             current_lr = optimizer.param_groups[0]['lr']
@@ -783,7 +811,7 @@ def _train(params, TrainingDataPath, LiDAR_Model, seed, dpi, startime):
         # Load best model (single-GPU wrapper for inference)
         state_dict = torch.load(os.path.join(LiDAR_Model, "best_model.pth"), map_location=device)
         if gpu_count > 1:
-            test_model, _, _, _ = load_model(
+            test_model, _, _ = load_model(
                 params["Model_mode"], torch.device("cuda:0"),
                 lr=params["lr"], reduce_lr_patience=params["reduce_lr_patience"],
                 output_activation=(None if params["output_activation"] == "none" else params["output_activation"]),
@@ -917,7 +945,11 @@ def _train(params, TrainingDataPath, LiDAR_Model, seed, dpi, startime):
             cm       = calculate_binary_metrics(gt_all, pred_all, params["depth_threshold"])
             print(f"\n===== Overall [{label}] =====")
             print(f"RMSE={ov_rmse:.3f}m  MAE={ov_mae:.3f}m  SWF={ov_swf:.3f}m  RPE={ov_rpe:.2f}%")
-            print(f"Precision={cm['Precision']:.3f}  Recall={cm['Recall']:.3f}  F1={cm['F1_Score']:.3f}  Acc={cm['Accuracy']:.3f}")
+            fmt = lambda v: "n/a" if np.isnan(v) else f"{v:.3f}"
+            print(f"Precision={fmt(cm['Precision'])}  Recall={fmt(cm['Recall'])}  F1={fmt(cm['F1_Score'])}  Acc={fmt(cm['Accuracy'])}")
+            if np.isnan(cm['Precision']) or np.isnan(cm['Recall']):
+                print(f"  (n/a: no test pixel is deeper than depth_threshold={params['depth_threshold']} m "
+                      f"in the ground truth and/or the prediction, so these metrics are undefined)")
             results_list.append({
                 "File": "OVERALL", "RMSE_m": ov_rmse, "MAE_m": ov_mae, "SWF_m": ov_swf, "RPE_%": ov_rpe,
                 "Valid_pixels": n_pix, "GT_min_depth_m": gt_all.min(), "GT_max_depth_m": gt_all.max(),

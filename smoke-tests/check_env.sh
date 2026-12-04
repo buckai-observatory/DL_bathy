@@ -33,12 +33,12 @@ matplotlib:matplotlib
 scipy:scipy
 scikit-image:skimage
 rasterio:rasterio
-gdal:osgeo.gdal
 geoai-datacubes:geoai_datacubes
 torch:torch
 torchvision:torchvision
 segmentation-models-pytorch:segmentation_models_pytorch
 pyTMD:pyTMD
+h5py:h5py
 huggingface_hub:huggingface_hub
 "
 
@@ -66,6 +66,6 @@ if missing:
     print("Or just run the tier you actually need:")
     print("  pip install -r requirements.txt            # full pipeline")
     print("  pip install -r requirements-inference.txt  # inference.py only")
-    print("  pip install -r requirements-test.txt       # losses.py tests only")
+    print("  pip install -r requirements-test.txt       # test suite")
 sys.exit(0 if not missing else 1)
 PY

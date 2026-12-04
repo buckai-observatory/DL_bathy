@@ -39,7 +39,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import rasterio
-from rasterio.transform import Affine
+from rasterio.windows import Window, transform as window_transform
 from rasterio.warp import Resampling, reproject
 from rasterio.warp import transform as transform_coords
 from scipy.interpolate import griddata
@@ -71,7 +71,9 @@ def _fetch_scenes_via_geoai_datacubes(aoi, time_range, max_cloud, res, out_dir):
     except ImportError as exc:
         raise ImportError(
             "DATA_SOURCE='geoai_datacubes' requires the geoai-datacubes "
-            "package. Install with `pip install 'dl-bathy[fetch]'` (see "
+            "package. In a clone of DL_bathy run `pip install -e \".[fetch]\"`, "
+            "or install from GitHub with "
+            "`pip install \"dl-bathy[fetch] @ git+https://github.com/buckai-observatory/DL_bathy\"` (see "
             "https://github.com/buckai-observatory/geoai-datacubes). "
             "Alternatively set DATA_SOURCE='local_scenes' and point "
             "LOCAL_SCENES_DIR at a folder of 13-band L2A GeoTIFFs.") from exc
@@ -197,6 +199,45 @@ def get_bbox_from_transform(transform, rows, cols):
 # TIDAL CORRECTION
 # =============================================================================
 
+def _import_pytmd():
+    try:
+        import pyTMD
+        # pyTMD opens the EOT20 NetCDF-4 files through h5netcdf, which needs h5py;
+        # without it the error appears only once the first scene is processed.
+        import h5py  # noqa: F401
+    except ImportError as exc:
+        raise ImportError(
+            "TIDE_SOURCE='pytmd' requires the pyTMD and h5py packages "
+            f"({exc}). In a clone of DL_bathy "
+            "run `pip install -e \".[tide]\"`, or install from GitHub with "
+            "`pip install \"dl-bathy[tide] @ git+https://github.com/buckai-observatory/DL_bathy\"`. Alternatively set TIDE_SOURCE='custom' "
+            "(bring-your-own tide grids) or 'none' (skip tidal correction).") from exc
+    return pyTMD
+
+
+def check_tide_model(model_name="EOT20", directory=None):
+    """Check that pyTMD can find the tide model's files, before any scene is fetched.
+
+    Raises ImportError if pyTMD is missing and FileNotFoundError, with the
+    folder searched and how to get the files, if the model files are missing.
+    *directory* None means pyTMD's default cache directory.
+    """
+    pyTMD = _import_pytmd()
+    try:
+        # Only locates the files; nothing is read.
+        pyTMD.io.model(directory).from_database(model_name)
+    except FileNotFoundError as exc:
+        missing = str(exc.args[0]) if exc.args else str(directory)
+        raise FileNotFoundError(
+            f"TIDE_SOURCE is 'pytmd' but the {model_name} tide model files were not found "
+            f"(missing: {missing}). Download EOT20 from SEANOE "
+            "(https://doi.org/10.17882/79489), unzip its ocean_tides.zip as <directory>/EOT20/ocean_tides/*_ocean_eot20.nc "
+            "and set TIDE_MODEL_DIRECTORY to <directory> (or leave it null to use pyTMD's "
+            "default cache); see 'Tide model data' in the README. To run without a tide model, "
+            "set TIDE_SOURCE: none (no tide correction) or TIDE_SOURCE: custom (your own tide "
+            "grids) in the split section of your config.") from exc
+
+
 def sample_tide_pytmd(lons, lats, acq_datetime, model_name="EOT20", directory=None):
     """
     Predict ocean tide height (m) at a set of points and a single moment in
@@ -215,13 +256,7 @@ def sample_tide_pytmd(lons, lats, acq_datetime, model_name="EOT20", directory=No
     -------
     np.ndarray  Tide heights in metres, same shape as lons/lats.
     """
-    try:
-        import pyTMD
-    except ImportError as exc:
-        raise ImportError(
-            "TIDE_SOURCE='pytmd' requires the pyTMD package. Install with "
-            "`pip install 'dl-bathy[tide]'`. Alternatively set TIDE_SOURCE='custom' "
-            "(bring-your-own tide grids) or 'none' (skip tidal correction).") from exc
+    pyTMD = _import_pytmd()
 
     delta_time = np.full(lons.shape, np.datetime64(acq_datetime), dtype="datetime64[ns]")
     tide = pyTMD.compute.tide_elevations(
@@ -375,6 +410,13 @@ def extract_patches_no_nans_gen(cube, lidar, valid_mask, patch_size=128, stride=
                    (r, c, r + patch_size, c + patch_size))
 
 
+def _mean_depth(y, M):
+    """Mean label depth over a patch's valid pixels; NaN (without numpy's
+    empty-slice warning) when none of them has a finite depth."""
+    vals = y[(M > 0) & np.isfinite(y)]
+    return float(vals.mean()) if vals.size else float("nan")
+
+
 def assign_split(coord, split_strategy, train_ratio, val_ratio, rng=random):
     """
     Assign a patch to 'train', 'val', 'test', or None (buffered out).
@@ -400,6 +442,13 @@ def assign_split(coord, split_strategy, train_ratio, val_ratio, rng=random):
         rv = rng.random()
         return 'train' if rv < train_thresh else ('val' if rv < val_thresh else 'test')
     if split_strategy == 'consistent_spatial':
+        # Everything goes to one split: no leakage to prevent, keep every patch.
+        if train_thresh >= 1:
+            return 'train'
+        if train_thresh <= 0 and val_thresh >= 1:
+            return 'val'
+        if val_thresh <= 0:
+            return 'test'
         r, c, r1, _ = coord
         patch_size = max(r1 - r, 1)  # guard against degenerate/placeholder coords
         block      = 2 * patch_size
@@ -458,18 +507,25 @@ def balance_metadata_by_depth(metadata_list, bins=np.arange(-70, 1, 1)):
 # DATA AUGMENTATION
 # =============================================================================
 
-def augment_folder_tifs(folder_path, rotations=(90, 180, 270), flip=True):
+def augment_folder_tifs(folder_path, rotations=(90, 180, 270), flip=True, files=None):
     """
-    Augment all GeoTIFFs in a folder with rotations and/or a horizontal flip.
+    Augment GeoTIFFs in a folder with rotations and/or a horizontal flip.
 
     New files are written to the same folder with '_rot{angle}' or '_flip'
-    suffixes appended to the base filename.
+    suffixes appended to the base filename. If *files* (file names inside
+    *folder_path*) is given, only those are augmented, so that files written
+    by an earlier augmentation run are not augmented again; otherwise every
+    .tif in the folder is.
     """
     if not os.path.exists(folder_path):
         print(f"Augmentation skipped – folder not found: {folder_path}")
         return
 
-    for f in sorted(glob.glob(os.path.join(folder_path, "*.tif"))):
+    if files is None:
+        paths = glob.glob(os.path.join(folder_path, "*.tif"))
+    else:
+        paths = [os.path.join(folder_path, os.path.basename(f)) for f in files]
+    for f in sorted(paths):
         try:
             with rasterio.open(f) as src:
                 arr  = src.read()
@@ -546,8 +602,15 @@ def find_sentinel_files(cfg):
         "(bring-your-own 13-band L2A GeoTIFFs).")
 
 
+class NoPatchesError(RuntimeError):
+    """No scene produced any patches (every scene failed or was skipped)."""
+
+
 def run(cfg):
-    """Run patch preparation with the settings in *cfg* (see dl_bathy.config)."""
+    """Run patch preparation with the settings in *cfg* (see dl_bathy.config).
+
+    Raises NoPatchesError if no scene produced any patches.
+    """
     patch_size   = cfg["patch_size"]
     stride_value = cfg["stride_value"]
     train_ratio  = cfg["train_ratio"]
@@ -555,6 +618,15 @@ def run(cfg):
     Logcube      = cfg["Logcube"]
     LiDAR_Model  = cfg["output_dir"]
     dpi          = cfg["dpi"]
+    if not os.path.isfile(cfg["lidar_file"]):
+        # Check before creating any output folder (issue #58).
+        raise FileNotFoundError(
+            f"lidar_file not found: {cfg['lidar_file']}. Set lidar_file in the "
+            "split section of your config (relative to the config file); "
+            "`sdb init-config` writes an example.")
+    if cfg["TIDE_SOURCE"] == "pytmd":
+        # Before fetching scenes or creating folders (issue #77).
+        check_tide_model(cfg["TIDE_MODEL_NAME"], cfg["TIDE_MODEL_DIRECTORY"])
     os.makedirs(LiDAR_Model, exist_ok=True)
 
     print(f"Patch size    : {patch_size}")
@@ -595,7 +667,9 @@ def run(cfg):
     print(f"Found {len(sentinel_files)} Sentinel-2 file(s) for processing.")
 
     cloud_mask_dir     = cfg["cloud_mask_dir"]
-    cloud_removal_count = []
+    cloud_removal_count = []   # (date_str, masked pixel count) per scene
+    failed_scenes       = []   # (scene, error message)
+    scenes_with_patches = 0
 
     for i, sentinel_file in enumerate(sentinel_files):
         try:
@@ -673,7 +747,9 @@ def run(cfg):
                 cloud_mask = cld
 
             valid_pixel_mask = (cloud_mask == 0)
-            cloud_removal_count.append(int(np.sum(cloud_mask > 0)))
+            # The mask is 1 for every non-water SCL class (land and cloud alike),
+            # so this counts the non-water pixels masked out, not only clouds (#36).
+            cloud_removal_count.append((date_str, int(np.sum(cloud_mask > 0))))
 
             # --- Reproject LiDAR to Sentinel-2 grid ---
             resampled_lidar = np.empty((cube.shape[1], cube.shape[2]), dtype=lidar_grid.dtype)
@@ -688,7 +764,10 @@ def run(cfg):
             acq_dt = scene_acquisition_datetime(sentinel_file, cfg["Sentinel2_level"])
 
             tide_grid = get_tide_grid_for_scene(sentinel_file, acq_dt, resampled_lidar.shape, cfg)
-            resampled_lidar += tide_grid
+            # Depths are negative below mean sea level and the tide is positive when
+            # the sea is higher, so at high tide the water over each pixel is deeper:
+            # the label (depth below the sea surface the image sees) is depth - tide (#47).
+            resampled_lidar -= tide_grid
 
             # --- Normalise Sentinel-2 reflectance ---
             cube = normalize_reflectance(cube, Logcube, cfg["band_normalization"], cfg["Epsilon"])
@@ -706,7 +785,7 @@ def run(cfg):
             cube_clipped       = cube[:, min_r:max_r + 1, min_c:max_c + 1]
             lidar_clipped      = resampled_lidar[min_r:max_r + 1, min_c:max_c + 1]
             valid_mask_clipped = valid_pixel_mask[min_r:max_r + 1, min_c:max_c + 1]
-            clipped_transform  = sentinel_transform * Affine.translation(min_c, min_r)
+            clipped_transform  = window_transform(Window(min_c, min_r, max_c - min_c + 1, max_r - min_r + 1), sentinel_transform)
             clipped_crs        = sentinel_crs
 
             # -------------------------------------------------------------------
@@ -741,7 +820,7 @@ def run(cfg):
 
                     meta_entry = {
                         'path':       temp_path,
-                        'mean_depth': float(np.nanmean(y[M > 0])),
+                        'mean_depth': _mean_depth(y, M),
                         'coords':     coord
                     }
                     if   set_name == 'train': train_meta.append(meta_entry)
@@ -755,6 +834,7 @@ def run(cfg):
                     continue
 
                 print(f"Split: Train={len(train_meta)}, Val={len(val_meta)}, Test={len(test_meta)}")
+                scenes_with_patches += 1
 
                 # --- Save unbalanced patches ---
                 save_patches_from_metadata(train_meta, train_dir, clipped_transform, clipped_crs,
@@ -790,12 +870,27 @@ def run(cfg):
                 # --- Unbalanced split overlay plot ---
                 _split_overlay(lidar_clipped,
                                {'train': train_meta, 'val': val_meta, 'test': test_meta},
-                               valid_pixel_mask, {'train': 'Greens', 'val': 'Reds'},
-                               f"Patch split ({date_str}) – Train (green), Val (red), NaN (orange)",
+                               valid_pixel_mask, {'train': 'Greens', 'val': 'Reds', 'test': 'Blues'},
+                               f"Patch split ({date_str}) – Train (green), Val (red), Test (blue), NaN (orange)",
                                os.path.join(LiDAR_Model, f"{date_str}_Patches_Mask_split.jpg"), dpi)
 
         except Exception as e:
             print(f"Error processing {sentinel_file}: {e}")
+            failed_scenes.append((sentinel_file, str(e)))
+
+    print("=" * 80)
+    print(f"Scenes: {len(sentinel_files)} found, {scenes_with_patches} with patches, "
+          f"{len(failed_scenes)} failed, "
+          f"{len(sentinel_files) - scenes_with_patches - len(failed_scenes)} skipped.")
+    for sentinel_file, error in failed_scenes:
+        print(f"  failed: {sentinel_file}: {error}")
+    if scenes_with_patches == 0:
+        reason = (f"first error: {failed_scenes[0][1]}" if failed_scenes
+                  else "no scene had valid patches overlapping the LiDAR")
+        raise NoPatchesError(
+            f"No patches were written from {len(sentinel_files)} scene(s) "
+            f"({len(failed_scenes)} failed; {reason}). Check the split settings "
+            "before running `sdb train`.")
 
     # =========================================================================
     # AUGMENTATION
@@ -814,11 +909,15 @@ def run(cfg):
                      else (bal_dir if cfg["apply_balance"] else None)
             if source is None:
                 continue
-            for f in glob.glob(os.path.join(source, "*.tif")):
-                dst = os.path.join(aug_dir, os.path.basename(f))
+            originals = [os.path.basename(f) for f in glob.glob(os.path.join(source, "*.tif"))]
+            for name in originals:
+                dst = os.path.join(aug_dir, name)
                 if not os.path.exists(dst):
-                    shutil.copy(f, dst)
-            augment_folder_tifs(aug_dir, rotations=cfg["augmentation_rotations"], flip=cfg["augmentation_flip"])
+                    shutil.copy(os.path.join(source, name), dst)
+            # Augment only this run's source patches, not the _rot*/_flip files
+            # an earlier run left in aug_dir (#34).
+            augment_folder_tifs(aug_dir, rotations=cfg["augmentation_rotations"],
+                                flip=cfg["augmentation_flip"], files=originals)
     else:
         print("apply_augmentation=False – augmentation skipped.")
 
@@ -827,13 +926,10 @@ def run(cfg):
     # =========================================================================
 
     if cloud_removal_count:
-        n     = len(cloud_removal_count)
-        dates = [
-            os.path.basename(f).split('_')[1].replace('-', '') if '_' in os.path.basename(f)
-            else os.path.basename(f)
-            for f in sentinel_files[:n]
-        ]
-        pd.DataFrame({'Date': dates, 'Cloud_Pixels_Removed': cloud_removal_count}) \
+        # Dates are recorded with each count, so a scene that failed earlier
+        # cannot shift them, and come from the same parsing as the cached
+        # mask name (geoai-datacubes scenes have no date in the file name) (#36).
+        pd.DataFrame(cloud_removal_count, columns=['Date', 'Non_water_pixels_masked']) \
           .to_csv(os.path.join(LiDAR_Model, 'cloud_removal_counts.csv'), index=False)
         print("Cloud removal statistics saved.")
 

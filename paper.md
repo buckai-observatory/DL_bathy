@@ -23,7 +23,7 @@ affiliations:
     index: 1
   - name: 'BuckAI Observatory, College of Arts and Sciences, The Ohio State University, Columbus, OH, USA'
     index: 2
-date: 2026-08-08
+date: 2026-11-26
 bibliography: paper.bib
 ---
 
@@ -34,12 +34,12 @@ learning models to estimate shallow-water bathymetry (water depth, 0-20 m)
 from Sentinel-2 multispectral imagery. Step 1 (`sdb split`) turns
 Sentinel-2 scenes and reference depth data into standardized,
 georeferenced training patches: it fetches Sentinel-2 L2A scenes over an
-AOI and time window via the `geoai-datacubes` package
+area of interest (AOI) and time window via the `geoai-datacubes` package
 [@moortgat2026geoaidatacubes] (or reads user-supplied pre-downloaded
 scenes), derives cloud and non-water masks from the L2A Scene
 Classification Layer (SCL), applies tidal correction via the EOT20 global
 ocean tide model [@hartdavis2021eot20] using the `pyTMD` package
-[@sutterley2024pytmd] (or a user-supplied tide grid), and produces spatially-aware
+[@sutterley2025pytmd] (or a user-supplied tide grid), and produces spatially-aware
 train/validation/test splits with optional balancing and augmentation.
 Step 2 (`sdb train`) trains a DeepLabV3+
 segmentation model [@chen2018deeplabv3plus] on these patches, with a choice
@@ -76,7 +76,7 @@ found that general-purpose convolutional backbones trained with this
 pipeline match or outperform a task-specific transformer-based bathymetry
 network with several times more parameters, while remaining more robust to
 geographic transfer than a Random Forest baseline. Releasing the training
-and evaluation code lets other researchers reproduce these comparisons,
+and evaluation code lets other researchers reproduce the deep-learning results,
 adapt the pipeline to new sites and sensors, and build on the SWF loss
 formulation and spatially-continuous data-splitting strategy without
 re-implementing them from scratch.
@@ -141,11 +141,13 @@ so that typos fail loudly. The package has four parts:
   repository.
 
 The heavy dependencies are optional extras, so `sdb split` installs and
-runs without PyTorch. The test suite runs on synthetic scenes in
-continuous integration on Linux and Windows, including an end-to-end
+runs without PyTorch, and a pixi lock file pins a tested environment for
+Linux, macOS and Windows. The test suite runs on synthetic scenes in
+continuous integration on all three systems, including an end-to-end
 `sdb split` and a one-epoch CPU `sdb train`, and needs no network
-access, tide model or GPU. The original `step1_splitting.py` and
-`step2_train_test.py` scripts remain as thin wrappers around the package.
+access, tide model or GPU. The demo notebook also runs in continuous
+integration. The original `step1_splitting.py` and `step2_train_test.py`
+scripts remain as thin wrappers around the package.
 
 # Research impact statement
 
@@ -154,7 +156,8 @@ Random Forest and four deep-learning architectures (ResNet-50, ResNet-101,
 EfficientNet-B4, ConvNeXt-Large) for transferable satellite-derived
 bathymetry across coral reef sites in the South China Sea and Australian
 waters, and benchmarks the approach against a task-specific bathymetry
-network on the public MagicBathyNet dataset.
+network on the public MagicBathyNet dataset. The Random Forest baseline of
+that study is not part of `DL_bathy`.
 
 # Acknowledgements
 

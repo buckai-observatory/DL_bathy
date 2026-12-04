@@ -1,9 +1,9 @@
 # Satellite-Derived Bathymetry (SDB) — Deep Learning Pipeline
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-BA0C2F.svg?style=flat-square)](LICENSE)
-[![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB.svg?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![tests](https://github.com/buckai-observatory/DL_bathy/actions/workflows/tests.yml/badge.svg)](https://github.com/buckai-observatory/DL_bathy/actions/workflows/tests.yml)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21845182.svg)](https://doi.org/10.5281/zenodo.21845182)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21845181.svg)](https://doi.org/10.5281/zenodo.21845181)
 [![Documentation website](https://img.shields.io/badge/documentation-website-0A7BBB.svg?style=flat-square)](https://buckai-observatory.org/DL_bathy/)
 [![BuckAI Observatory](https://img.shields.io/badge/BuckAI-Observatory-BA0C2F.svg?style=flat-square)](https://ai-observatory.osu.edu)
 
@@ -26,6 +26,10 @@ removed and is not included in this repository.
 This code was developed to support the following paper. If you use this code or build upon it, please cite:
 
 > Hsu, H.-J., & Moortgat, J. (2026). *From Local Training to Large-Scale Mapping: A Comparative Assessment of Machine Learning and Deep Learning for Transferable Satellite-Derived Bathymetry*. Remote Sensing, 18(11), 1768. https://doi.org/10.3390/rs18111768
+
+DL_bathy implements the paper's deep-learning models. The paper's Random
+Forest baseline is not part of this software; its results are reported in
+the paper only.
 
 BibTeX:
 
@@ -53,7 +57,8 @@ BibTeX:
 Two ways to use this repository:
 
 - **Inference-only path** (no training, no ground truth needed): use
-  the pretrained weights hosted on the Hugging Face Hub to run
+  the pretrained weights hosted on the Hugging Face Hub
+  ([`BuckAIObservatory/dl-bathy-weights`](https://huggingface.co/BuckAIObservatory/dl-bathy-weights)) to run
   bathymetry prediction on any Sentinel-2 tile via the top-level
   `inference.py` module. The Colab-ready notebook
   [`notebooks/dl_bathy_demo.ipynb`](notebooks/dl_bathy_demo.ipynb) walks
@@ -66,11 +71,14 @@ Two ways to use this repository:
 
 | Step | Command / module | Purpose |
 |------|--------|---------|
-| Inference | `inference.py` | Load pretrained weights from HF Hub, predict depths on Sentinel-2 imagery |
+| Inference | `inference.py` | Load pretrained weights from the [HF Hub](https://huggingface.co/BuckAIObservatory/dl-bathy-weights), predict depths on Sentinel-2 imagery |
 | 1 | `sdb split` | Prepare, align, split, balance, and (optionally) augment training patches |
 | 2 | `sdb train` | Train a DeepLabV3+ model, evaluate on the test set, and save predictions |
 
 ### Inference-only quickstart
+
+Install with `pip install -e ".[inference,fetch]"` in a clone of this
+repository, or `pip install "dl-bathy[inference,fetch] @ git+https://github.com/buckai-observatory/DL_bathy"`.
 
 ```python
 from inference import predict_from_geoai_datacubes
@@ -81,6 +89,34 @@ depths, meta = predict_from_geoai_datacubes(
 )
 # depths is a (H, W) numpy array of predicted depths in metres.
 ```
+
+The default model is the ResNet-50 checkpoint. The other three released
+checkpoints load by file name and encoder:
+
+```python
+from inference import load_model, predict_from_geoai_datacubes
+
+model = load_model(filename="resnet101/deeplabv3_bathy_final.pth",
+                   encoder_name="resnet101")   # see the table below
+depths, meta = predict_from_geoai_datacubes(aoi=..., time_range=..., model=model)
+```
+
+| Model | `filename` | `encoder_name` | Demo scene RMSE / MAE (0–20 m) |
+|---|---|---|---|
+| ResNet-50 (default) | `resnet50/deeplabv3_bathy_final.pth` | `resnet50` | 2.49 / 1.74 m |
+| ResNet-101 | `resnet101/deeplabv3_bathy_final.pth` | `resnet101` | 2.62 / 1.76 m |
+| ConvNeXt-Large | `deeplabv3_bathy_final.pth` | `tu-convnext_large` | 3.00 / 1.86 m |
+| EfficientNet-B4 | `efficientnet_b4/deeplabv3_bathy_final.pth` | `efficientnet-b4` | 4.05 / 2.65 m |
+
+The demo-scene errors score one full Sentinel-2 scene (19 August 2020)
+against the public ground truth, to illustrate the pipeline. They are not
+the held-out test evaluation reported in Hsu & Moortgat (2026); see
+[`MODEL_CARD.md`](MODEL_CARD.md) for how they were computed.
+
+Note the folder `efficientnet_b4` (underscore) versus the encoder name
+`efficientnet-b4` (hyphen). The default follows the paper's within-region
+results (Hsu & Moortgat, 2026, Table 2); ConvNeXt-Large was the default
+before v0.2.0.
 
 See [`MODEL_CARD.md`](MODEL_CARD.md) for a full description of the
 pretrained model — architecture, training data, intended use,
@@ -94,7 +130,7 @@ out-of-scope cautions, and evaluation metrics.
 
 ```
 numpy pandas matplotlib scipy scikit-image
-rasterio gdal
+rasterio
 geoai-datacubes
 torch torchvision
 segmentation-models-pytorch
@@ -105,14 +141,15 @@ huggingface_hub
 Install the package from a clone of this repository, choosing the extras you need:
 
 ```bash
-pip install -e ".[all]"        # everything: training, inference, geoai-datacubes fetch, pyTMD tides
-pip install -e ".[train]"      # `sdb split` + `sdb train` with local scenes and no tide model
-pip install -e ".[inference]"  # inference.py only
-pip install -e .               # `sdb split` only (local scenes, custom or no tides)
+pip install -e ".[all]"              # everything: training, inference, geoai-datacubes fetch, pyTMD tides
+pip install -e ".[train]"            # `sdb split` + `sdb train` with local scenes and no tide model
+pip install -e ".[inference,fetch]"  # inference.py, fetching Sentinel-2 for you (the quickstart above)
+pip install -e ".[inference]"        # inference.py on Sentinel-2 imagery you already have
+pip install -e .                     # `sdb split` only (local scenes, custom or no tides)
 ```
 
 Extras: `train` (PyTorch, segmentation-models-pytorch), `inference` (adds
-`huggingface_hub`), `fetch` (`geoai-datacubes`), `tide` (`pyTMD`), `dev` (`pytest`).
+`huggingface_hub`), `fetch` (`geoai-datacubes`), `tide` (`pyTMD`, `h5py`), `dev` (`pytest`).
 On a GPU cluster, install the PyTorch build matching your CUDA version first.
 
 The previous requirements files still work:
@@ -120,8 +157,33 @@ The previous requirements files still work:
 ```bash
 pip install -r requirements.txt            # full pipeline (step1 + step2 + inference)
 pip install -r requirements-inference.txt  # inference.py only, no GDAL/pyTMD
-pip install -r requirements-test.txt       # losses.py unit tests only, no GDAL/pyTMD/ML stack
+pip install -r requirements-test.txt       # test suite, same as pip install -e ".[train,dev]"
 ```
+
+### Reproducible environment with pixi
+
+[pixi](https://pixi.sh) installs the exact package versions recorded in
+`pixi.lock`, the same on macOS (Apple silicon and Intel), Linux and Windows.
+It needs no Python or conda installed beforehand. Continuous integration
+installs this environment on all four systems and runs the test suite in it.
+
+```bash
+# install pixi once: https://pixi.sh/latest/#installation
+git clone https://github.com/buckai-observatory/DL_bathy.git
+cd DL_bathy
+pixi run --locked -e test test       # installs the environment, then runs the test suite
+pixi run --locked -e notebook lab    # opens the demo notebook in JupyterLab
+pixi shell --locked                  # a shell in the environment, with the `sdb` command
+```
+
+`--locked` makes pixi stop with an error if `pyproject.toml` and `pixi.lock`
+disagree, instead of quietly solving a new environment. The environment has
+everything in the `[all]` extra: training, inference, fetching with
+geoai-datacubes, and pyTMD for tides. PyTorch is built without CUDA: it
+runs on the CPU, and on Apple silicon Macs also on the GPU (MPS). For training on a GPU, use the pip install above with the PyTorch
+build that matches your CUDA version. On Windows, clone into a short folder
+such as `C:\work\DL_bathy`: some package paths are long, and Windows limits
+paths to 260 characters unless long paths are enabled.
 
 `huggingface_hub` is only required for the **inference-only** entry
 point (`inference.py`), which downloads the pretrained model weights
@@ -141,10 +203,12 @@ tide model (Hart-Davis et al., 2021). pyTMD is pure Python and pip-installable,
 but EOT20's constituent files (~2 GB) are not bundled with pyTMD and must
 be downloaded once:
 
-1. Download the EOT20 ocean tide NetCDF files from
+1. Download the EOT20 archive from
    [SEANOE](https://doi.org/10.17882/79489) (open access, no account
-   required).
-2. Arrange them as `<directory>/EOT20/ocean_tides/*.nc.gz` and point
+   required). It contains `ocean_tides.zip` and `load_tides.zip`; only
+   `ocean_tides.zip` is needed.
+2. Unzip `ocean_tides.zip` so the files sit at
+   `<directory>/EOT20/ocean_tides/*_ocean_eot20.nc` and point
    `TIDE_MODEL_DIRECTORY` in the `split` section of your config at `<directory>`
    (leave it as `None` to use pyTMD's default cache directory instead).
 
@@ -191,6 +255,14 @@ split:
 - **`'none'`** — skip tidal correction entirely (tide height = 0 m
   everywhere).
 
+The tide height is subtracted from the LiDAR depths (negative below mean sea
+level), so each training label is the depth below the sea surface at the
+moment the Sentinel-2 image was taken. Predictions are therefore depths below
+the sea surface at the image's acquisition time; add that time's tide height to
+refer them back to mean sea level. Before v0.2.0 the tide was added instead
+(issue #47); the released weights were trained that way, which at the demo site
+shifts depths by about 0.1 m.
+
 ### 2. Choose a data-acquisition mode
 
 Step 1 supports two `DATA_SOURCE` modes for the Sentinel-2 imagery,
@@ -236,6 +308,36 @@ For L1C imagery, place scenes in `Dongsha_s2_img/` (setting `l1c_dir`) and set
 support the `DATA_SOURCE` modes above; it reads directly from
 `Dongsha_s2_img/`.
 
+#### Example: the public `Ground_Truth.zip`
+
+`Ground_Truth.zip` holds three rasters of the same Great Barrier Reef area,
+already divided into spatially separate training, validation and test zones
+(`..._T55LCE_train.tif`, `..._val.tif`, `..._test.tif`), as in the paper's
+spatially continuous splitting. `lidar_file` takes one raster, so run
+`sdb split` once per raster, each time sending all of its patches to one
+split, into the same `output_dir`:
+
+| Raster | `lidar_file` | `train_ratio` | `val_ratio` | Patches go to |
+|---|---|---|---|---|
+| train | `Ground_Truth/..._T55LCE_train.tif` | `1.0` | `0.0` | `Data/train/` |
+| validation | `Ground_Truth/..._T55LCE_val.tif` | `0.0` | `1.0` | `Data/valid/` |
+| test | `Ground_Truth/..._T55LCE_test.tif` | `0.0` | `0.0` | `Data/test/` |
+
+For example, with `unzip Ground_Truth.zip` next to three copies of the
+config that differ only in these lines:
+
+```bash
+sdb split --config split_train.yml
+sdb split --config split_val.yml
+sdb split --config split_test.yml
+sdb train --config split_train.yml   # the train section reads Data/ as a whole
+```
+
+Without the EOT20 tide files (see *Tide model data* above), add
+`TIDE_SOURCE: none` to the `split` section. With the defaults
+(`train_ratio: 1.0`, `val_ratio: 0.0`) a single run puts every patch in
+`train/` and leaves the test set empty.
+
 ---
 
 ## Usage
@@ -245,6 +347,8 @@ support the `DATA_SOURCE` modes above; it reads directly from
 ```bash
 sdb split --config dl_bathy_config.yml
 ```
+
+Scenes that fail (unreadable file, missing tide model, ...) are reported and skipped, with a summary at the end. If no scene produces any patches, `sdb split` exits with status 1 and shows the first error.
 
 Key settings (`split` section; see `sdb init-config` for all of them):
 
@@ -274,8 +378,12 @@ train_balanced/ valid_balanced/ test_balanced/   (only if apply_balance)
 train_aug/      valid_aug/      test_aug/        (only if apply_augmentation)
 *_Patches_Mask_split.jpg           ← Split visualisation (unbalanced)
 *_Patches_Mask_balanced.jpg        ← Split visualisation (balanced, if apply_balance)
-cloud_removal_counts.csv
+cloud_removal_counts.csv           ← Per scene: Date (YYYYMMDD) and Non_water_pixels_masked
 ```
+
+`cloud_removal_counts.csv` counts, for each scene, the pixels masked out
+because their SCL class is not water (6). That includes land as well as
+cloud, cloud shadow and other classes, so it is not a cloud count.
 
 Each GeoTIFF patch contains **14 bands**:
 - Bands 1–12: Sentinel-2 reflectance (log-scaled if `Logcube=True`)
@@ -289,6 +397,11 @@ Each GeoTIFF patch contains **14 bands**:
 ```bash
 sdb train --config dl_bathy_config.yml
 ```
+
+Training runs on a CUDA GPU when one is available (all visible GPUs, see
+*Multi-GPU Training*), otherwise on Apple silicon's GPU (MPS), otherwise on
+the CPU. The device is chosen automatically and printed at the start of the
+log; there is no setting to force the CPU on a Mac with MPS.
 
 Key settings (`train` section):
 
@@ -361,8 +474,8 @@ PyTorch for `sdb split`.
 
 ### Smoke tests
 
-`tests/` covers `losses.py` in CI; `smoke-tests/` covers the
-network-dependent, end-to-end inference path (not run in CI, since it
+`tests/` covers the code paths listed above in CI, on synthetic data;
+`smoke-tests/` covers the network-dependent, end-to-end inference path (not run in CI, since it
 needs live Sentinel-2 fetches and downloads real model weights) — see
 [`smoke-tests/README.md`](smoke-tests/README.md).
 
