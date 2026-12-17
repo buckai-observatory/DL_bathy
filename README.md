@@ -419,6 +419,11 @@ Key settings (`train` section):
 | `depth_threshold` | `20` | Depth boundary (m) for deep/shallow classification |
 | `test_depth_range` | `[-20, -0.01]` | `[deepest, shallowest]` depth (m) scored in the test metrics; test pixels outside it are excluded (on top of the `depth_type` filter — must overlap the range `depth_type`/`depth_threshold` keeps, or nothing gets scored). The range is written to the `Eval_depth_min_m` / `Eval_depth_max_m` columns of the metrics CSVs |
 
+Training still defaults to ConvNeXt-Large (`tu-convnext_large`), the training
+default since v0.1.0. Release v0.2.0 changed only the inference default, to
+ResNet-50, which had the lowest within-region test RMSE in Hsu & Moortgat
+(2026, Table 2). To train that backbone, set `Model_mode: "resnet50"`.
+
 **Outputs** (inside `Model_output/`, setting `LiDAR_Model`):
 
 ```

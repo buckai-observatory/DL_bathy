@@ -230,7 +230,7 @@ If you use these weights, please cite:
 
 One entry per DL_bathy release, with the checkpoints that go with it.
 
-- `v0.2.0` (2026-11-26) — the first release with pretrained checkpoints: the
+- `v0.2.0` (2026-11-27) — the first release with pretrained checkpoints: the
   four DeepLabV3+ checkpoints described above, trained for Hsu & Moortgat
   (2026) and on the Hugging Face Hub since 15 October 2026
   (`BuckAIObservatory/dl-bathy-weights`, revision `v0.2.0`). ResNet-50 is the
