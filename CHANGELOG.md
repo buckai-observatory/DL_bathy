@@ -9,7 +9,7 @@ uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 Anything landed on `main` since the last tagged release goes here until
 the next tag is cut.
 
-## `v0.2.0` — 2026-11-26
+## `v0.2.0` — 2026-11-27
 
 First release since `v0.1.0`. DL_bathy is now an installable package with
 the `sdb` command and YAML configuration. Scenes are fetched with

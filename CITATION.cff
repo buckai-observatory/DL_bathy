@@ -3,7 +3,7 @@ message: "If you use DL_bathy in your research, please cite it using the metadat
 title: "DL_bathy: A deep learning pipeline for satellite-derived bathymetry from Sentinel-2 imagery"
 doi: "10.5281/zenodo.21845181"
 version: "0.2.0"
-date-released: "2026-11-26"
+date-released: "2026-11-27"
 authors:
   - family-names: Hsu
     given-names: Hsiao-Jou
