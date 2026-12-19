@@ -148,7 +148,7 @@ def main() -> int:
     t0 = time.time()
 
     try:
-        import inference
+        from dl_bathy import inference
 
         load_kwargs = {}
         if args.repo_id:

@@ -48,7 +48,6 @@ Repository = "https://github.com/buckai-observatory/DL_bathy"
 
 [tool.setuptools]
 packages = ["dl_bathy"]
-py-modules = ["losses", "inference"]
 
 [tool.setuptools_scm]
 fallback_version = "0.2.0"
@@ -89,7 +88,7 @@ h5py = "*"
 pip = "*"
 
 # geoai-datacubes comes from PyPI, and the package itself is installed in
-# editable mode so the `sdb` command and `import inference` work.
+# editable mode so the `sdb` command works.
 [tool.pixi.pypi-dependencies]
 geoai-datacubes = ">=1.1"
 dl-bathy = { path = ".", editable = true }

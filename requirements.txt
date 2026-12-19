@@ -1,7 +1,7 @@
-# Full pipeline: step1_splitting.py + step2_train_test.py + inference.py +
-# losses.py. Installs rasterio (which ships its own GDAL) and the full ML stack (~2+ GB).
+# Full pipeline: step1_splitting.py + step2_train_test.py + dl_bathy.inference
+# + dl_bathy.losses. Installs rasterio (which ships its own GDAL) and the full ML stack (~2+ GB).
 #
-# Only running the test suite or just inference.py? Lighter options:
+# Only running the test suite or just dl_bathy.inference? Lighter options:
 #   pip install -r requirements-test.txt        (test suite: the [train,dev] extras)
 #   pip install -r requirements-inference.txt   (HF Hub inference path only)
 numpy

@@ -65,7 +65,7 @@ if missing:
     print("  pip install " + " ".join(p for p, _, _ in missing))
     print("Or just run the tier you actually need:")
     print("  pip install -r requirements.txt            # full pipeline")
-    print("  pip install -r requirements-inference.txt  # inference.py only")
+    print("  pip install -r requirements-inference.txt  # dl_bathy.inference only")
     print("  pip install -r requirements-test.txt       # test suite")
 sys.exit(0 if not missing else 1)
 PY

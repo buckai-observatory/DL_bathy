@@ -13,8 +13,6 @@ on:
       - 'notebooks/**'
       - 'site/**'
       - 'dl_bathy/**'
-      - 'losses.py'
-      - 'inference.py'
       - 'pyproject.toml'
       - '.github/workflows/site.yml'
   pull_request:
@@ -24,8 +22,6 @@ on:
       - 'notebooks/**'
       - 'site/**'
       - 'dl_bathy/**'
-      - 'losses.py'
-      - 'inference.py'
       - 'pyproject.toml'
       - '.github/workflows/site.yml'
   workflow_dispatch:
