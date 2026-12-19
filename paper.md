@@ -159,6 +159,29 @@ waters, and benchmarks the approach against a task-specific bathymetry
 network on the public MagicBathyNet dataset. The Random Forest baseline of
 that study is not part of `DL_bathy`.
 
+`DL_bathy` is the basis of the first author's PhD dissertation on
+transferable satellite-derived bathymetry. We develop the software together
+with the dissertation research and release each part as the corresponding
+study is completed. Two studies in preparation use its patch preparation,
+data splitting and training code: a multi-temporal SDB method, and
+physics-informed neural networks that predict depth together with water
+clarity and seafloor albedo. Results obtained with `DL_bathy` were presented
+at seven international meetings in 2025 and 2026, including the EGU General
+Assembly, the IAG Scientific Assembly, the EARSeL Symposium, and the AAAS
+Annual Meeting and AGU Fall Meeting in both years.
+
+The software has also led to research projects with the Department of
+Computer Science and Engineering at Ohio State. For example,
+@roychowdhury2026bands use models trained with `DL_bathy` to study which
+Sentinel-2 bands determine the predicted depth. The trained weights are
+published on the Hugging Face Hub, so other groups can predict depth on new
+scenes without reference data or GPU training.
+
+`DL_bathy` is one of the open-source tools that the BuckAI Observatory at
+The Ohio State University develops for AI-based Earth observation research,
+and it is listed among the Observatory's resources
+(<https://ai-observatory.osu.edu/resources>).
+
 # Acknowledgements
 
 This work was supported by The Ohio State University's BuckAI Observatory
