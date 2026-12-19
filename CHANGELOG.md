@@ -9,6 +9,14 @@ uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 Anything landed on `main` since the last tagged release goes here until
 the next tag is cut.
 
+### Changed
+
+- **`losses` and `inference` are now part of the package**: they moved from
+  the repository root to `dl_bathy/losses.py` and `dl_bathy/inference.py`, so
+  installing DL_bathy no longer adds top-level modules with these generic
+  names. Replace `import inference` with `from dl_bathy import inference`,
+  and `from inference import ...` with `from dl_bathy.inference import ...`.
+
 ## `v0.2.0` — 2026-11-27
 
 First release since `v0.1.0`. DL_bathy is now an installable package with

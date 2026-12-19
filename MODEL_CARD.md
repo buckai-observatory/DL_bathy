@@ -187,7 +187,7 @@ Minimal example (install with
 or `pip install -e ".[inference,fetch]"` in a clone of the repository):
 
 ```python
-from inference import predict_from_geoai_datacubes
+from dl_bathy.inference import predict_from_geoai_datacubes
 
 # Predict bathymetry over a small AOI in the Great Barrier Reef (the same
 # region the public Ground_Truth.zip covers).
@@ -203,7 +203,7 @@ For finer-grained control, load the model once and reuse it across many
 AOIs:
 
 ```python
-from inference import load_model, predict_depth
+from dl_bathy.inference import load_model, predict_depth
 import rasterio
 
 model = load_model()

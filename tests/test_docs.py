@@ -13,7 +13,7 @@ def test_python_badge_matches_requires_python():
 
 
 def test_readme_links_the_default_weights_repository():
-    repo_id = re.search(r'^HF_DEFAULT_REPO_ID\s*=\s*"([^"]+)"', (ROOT / "inference.py").read_text(), re.M).group(1)
+    repo_id = re.search(r'^HF_DEFAULT_REPO_ID\s*=\s*"([^"]+)"', (ROOT / "dl_bathy" / "inference.py").read_text(), re.M).group(1)
     assert f"https://huggingface.co/{repo_id}" in README
 
 
@@ -29,7 +29,7 @@ def test_install_hints_do_not_point_at_pypi():
     # install someone else's package if the name were ever registered there.
     # Hints must use a clone (`pip install -e ".[train]"`) or `@ git+https://...`.
     pypi_hint = re.compile(r"pip install ['\"]?dl-bathy(?:\[[^\]]*\])?(?![\[\w-])['\"]?(?!\s*@)")
-    files = [*(ROOT / "dl_bathy").glob("*.py"), ROOT / "inference.py", ROOT / "README.md",
+    files = [*(ROOT / "dl_bathy").glob("*.py"), ROOT / "README.md",
              ROOT / "MODEL_CARD.md", ROOT / "CONTRIBUTING.md"]
     for path in files:
         assert not pypi_hint.search(path.read_text(encoding="utf-8")), path

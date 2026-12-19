@@ -1,5 +1,5 @@
 """
-Unit tests for inference.py -- the public inference API (issue #23).
+Unit tests for dl_bathy.inference -- the public inference API (issue #23).
 
 No network access or real checkpoint is needed: models are built with
 encoder_weights=None or replaced by a tiny in-memory model, and
@@ -12,7 +12,7 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("segmentation_models_pytorch")
 from torch import nn
 
-import inference
+from dl_bathy import inference
 
 
 class TinyModel(nn.Module):

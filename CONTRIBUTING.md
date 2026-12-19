@@ -40,7 +40,7 @@ Please give us enough information to reproduce the problem:
 * **Environment** — output of `python -V`, `pip show torch`,
   `pip show segmentation-models-pytorch`, `pip show rasterio`, and the
   operating system.
-* **What you ran** — `sdb split` or `sdb train` (or `inference.py`), plus
+* **What you ran** — `sdb split` or `sdb train` (or `dl_bathy.inference`), plus
   the relevant entries from your YAML config file.
 * **What happened** — the full traceback, plus, for `sdb train`, the
   relevant lines from `console_output_step2.log` in the output folder.
@@ -69,7 +69,7 @@ pip install -e ".[train,dev]"
 This installs the `sdb` command and everything the test suite needs
 (`pip install -r requirements-test.txt` does the same). Use `".[all,dev]"`
 to work on geoai-datacubes fetching or pyTMD tides as well. Only touching
-`inference.py`? `requirements-inference.txt` is a lighter subset — see the
+`dl_bathy.inference`? `requirements-inference.txt` is a lighter subset — see the
 README's Requirements section.
 
 Sentinel-2 imagery is fetched at run time via

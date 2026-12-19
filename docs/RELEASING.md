@@ -63,7 +63,7 @@ to date on `main`:
    [`MODEL_CARD.md`](../MODEL_CARD.md) (default:
    `BuckAIObservatory/dl-bathy-weights`). Tag the HF revision with the
    same version string (`v0.2.0`) so
-   `inference.load_model(revision="v0.2.0")` reproducibly pins to the
+   `dl_bathy.inference.load_model(revision="v0.2.0")` reproducibly pins to the
    checkpoint that ships with a specific software release.
 
 5. **Update the `Version history` section of `MODEL_CARD.md`** with the

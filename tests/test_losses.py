@@ -1,5 +1,5 @@
 """
-Unit tests for losses.py — the masked, depth-aware loss functions used to
+Unit tests for dl_bathy/losses.py — the masked, depth-aware loss functions used to
 train the DL_bathy models.
 
 These tests only require torch (no GDAL / rasterio / GEE), so they run
@@ -11,7 +11,7 @@ import math
 import pytest
 import torch
 
-from losses import (
+from dl_bathy.losses import (
     masked_sum_sse_and_count,
     masked_sum_abs_and_count,
     masked_sum_rpe_and_count,

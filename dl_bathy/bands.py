@@ -1,4 +1,4 @@
-"""Sentinel-2 band normalisation shared by `sdb split` and inference.py.
+"""Sentinel-2 band normalisation shared by `sdb split` and dl_bathy.inference.
 
 Patches written by `sdb split` hold normalised reflectance, and the model is
 trained on those values, so inference must apply exactly the same transform

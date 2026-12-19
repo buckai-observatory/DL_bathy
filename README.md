@@ -60,7 +60,7 @@ Two ways to use this repository:
   the pretrained weights hosted on the Hugging Face Hub
   ([`BuckAIObservatory/dl-bathy-weights`](https://huggingface.co/BuckAIObservatory/dl-bathy-weights)) to run
   bathymetry prediction on any Sentinel-2 tile via the top-level
-  `inference.py` module. The Colab-ready notebook
+  `dl_bathy.inference` module. The Colab-ready notebook
   [`notebooks/dl_bathy_demo.ipynb`](notebooks/dl_bathy_demo.ipynb) walks
   through fetching a scene, running the model, and comparing the
   prediction to the public ground-truth subset in `Ground_Truth.zip` —
@@ -71,7 +71,7 @@ Two ways to use this repository:
 
 | Step | Command / module | Purpose |
 |------|--------|---------|
-| Inference | `inference.py` | Load pretrained weights from the [HF Hub](https://huggingface.co/BuckAIObservatory/dl-bathy-weights), predict depths on Sentinel-2 imagery |
+| Inference | `dl_bathy.inference` | Load pretrained weights from the [HF Hub](https://huggingface.co/BuckAIObservatory/dl-bathy-weights), predict depths on Sentinel-2 imagery |
 | 1 | `sdb split` | Prepare, align, split, balance, and (optionally) augment training patches |
 | 2 | `sdb train` | Train a DeepLabV3+ model, evaluate on the test set, and save predictions |
 
@@ -81,7 +81,7 @@ Install with `pip install -e ".[inference,fetch]"` in a clone of this
 repository, or `pip install "dl-bathy[inference,fetch] @ git+https://github.com/buckai-observatory/DL_bathy"`.
 
 ```python
-from inference import predict_from_geoai_datacubes
+from dl_bathy.inference import predict_from_geoai_datacubes
 
 depths, meta = predict_from_geoai_datacubes(
     aoi        = [145.14, -14.56, 145.66, -14.26],   # any lon/lat bbox
@@ -94,7 +94,7 @@ The default model is the ResNet-50 checkpoint. The other three released
 checkpoints load by file name and encoder:
 
 ```python
-from inference import load_model, predict_from_geoai_datacubes
+from dl_bathy.inference import load_model, predict_from_geoai_datacubes
 
 model = load_model(filename="resnet101/deeplabv3_bathy_final.pth",
                    encoder_name="resnet101")   # see the table below
@@ -143,8 +143,8 @@ Install the package from a clone of this repository, choosing the extras you nee
 ```bash
 pip install -e ".[all]"              # everything: training, inference, geoai-datacubes fetch, pyTMD tides
 pip install -e ".[train]"            # `sdb split` + `sdb train` with local scenes and no tide model
-pip install -e ".[inference,fetch]"  # inference.py, fetching Sentinel-2 for you (the quickstart above)
-pip install -e ".[inference]"        # inference.py on Sentinel-2 imagery you already have
+pip install -e ".[inference,fetch]"  # dl_bathy.inference, fetching Sentinel-2 for you (the quickstart above)
+pip install -e ".[inference]"        # dl_bathy.inference on Sentinel-2 imagery you already have
 pip install -e .                     # `sdb split` only (local scenes, custom or no tides)
 ```
 
@@ -156,7 +156,7 @@ The previous requirements files still work:
 
 ```bash
 pip install -r requirements.txt            # full pipeline (step1 + step2 + inference)
-pip install -r requirements-inference.txt  # inference.py only, no GDAL/pyTMD
+pip install -r requirements-inference.txt  # dl_bathy.inference only, no GDAL/pyTMD
 pip install -r requirements-test.txt       # test suite, same as pip install -e ".[train,dev]"
 ```
 
@@ -186,7 +186,7 @@ such as `C:\work\DL_bathy`: some package paths are long, and Windows limits
 paths to 260 characters unless long paths are enabled.
 
 `huggingface_hub` is only required for the **inference-only** entry
-point (`inference.py`), which downloads the pretrained model weights
+point (`dl_bathy.inference`), which downloads the pretrained model weights
 from the Hugging Face Hub. The training commands (`sdb split`,
 `sdb train`) do not need it.
 
@@ -456,7 +456,7 @@ console_output_step2.log
 | `swf` | **Smooth Weight Function** — depth-weighted RMSE. Shallow pixels receive higher weight via `w = 1 + β·exp(−|Z|/Z₀)`. Controlled by `SWF_beta` and `SWF_Z0`. |
 | `huber` | Smooth L1 loss — L2 for small errors, L1 for outliers |
 
-These are implemented in [`losses.py`](losses.py), independent of the rest
+These are implemented in [`dl_bathy/losses.py`](dl_bathy/losses.py), independent of the rest
 of the training code, so they can be unit-tested without the GDAL /
 `geoai-datacubes` / pyTMD dependencies used elsewhere in the pipeline.
 

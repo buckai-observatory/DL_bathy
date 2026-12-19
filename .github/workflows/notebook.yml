@@ -21,7 +21,6 @@ on:
   pull_request:
     paths:
       - 'notebooks/**'
-      - 'inference.py'
       - 'dl_bathy/**'
       - 'pyproject.toml'
       - 'Ground_Truth.zip'
