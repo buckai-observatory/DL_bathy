@@ -165,9 +165,10 @@ with the dissertation research and release each part as the corresponding
 study is completed. Two studies in preparation use its patch preparation,
 data splitting and training code: a multi-temporal SDB method, and
 physics-informed neural networks that predict depth together with water
-clarity and seafloor albedo. Results obtained with `DL_bathy` have been
-presented at the AAAS Annual Meeting (2026), the EARSeL Symposium (2026)
-and the AGU Fall Meeting (2026).
+clarity and seafloor albedo. Results obtained with `DL_bathy` were presented
+at seven international meetings in 2025 and 2026, including the EGU General
+Assembly, the IAG Scientific Assembly, the EARSeL Symposium, and the AAAS
+Annual Meeting and AGU Fall Meeting in both years.
 
 The software has also led to research projects with the Department of
 Computer Science and Engineering at Ohio State. For example,
@@ -179,7 +180,7 @@ scenes without reference data or GPU training.
 `DL_bathy` is one of the open-source tools that the BuckAI Observatory at
 The Ohio State University develops for AI-based Earth observation research,
 and it is listed among the Observatory's resources
-(<https://buckai-observatory.org/resources.html>).
+(<https://ai-observatory.osu.edu/resources>).
 
 # Acknowledgements
 
