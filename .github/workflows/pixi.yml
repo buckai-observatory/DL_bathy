@@ -50,7 +50,7 @@ jobs:
           cache: true
       - name: Environment
         run: |
-          pixi run --locked -e test python -c "import sys, torch, segmentation_models_pytorch as smp, rasterio, pyTMD, geoai_datacubes, inference, dl_bathy; print(sys.executable); print('Python', sys.version.split()[0], '| torch', torch.__version__, '| smp', smp.__version__, '| rasterio', rasterio.__version__, '| geoai-datacubes', geoai_datacubes.__version__)"
+          pixi run --locked -e test python -c "import sys, torch, segmentation_models_pytorch as smp, rasterio, pyTMD, geoai_datacubes, dl_bathy, dl_bathy.inference; print(sys.executable); print('Python', sys.version.split()[0], '| torch', torch.__version__, '| smp', smp.__version__, '| rasterio', rasterio.__version__, '| geoai-datacubes', geoai_datacubes.__version__)"
           pixi run --locked -e test sdb --help
       - name: Tests
         run: pixi run --locked -e test test
