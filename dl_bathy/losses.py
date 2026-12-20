@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-losses.py
-=========
+dl_bathy.losses
+===============
 Masked, depth-aware loss functions for satellite-derived bathymetry (SDB)
 training. Extracted from the training code (dl_bathy/train.py) so they can be
 unit-tested without importing the heavier rasterio / geoai-datacubes

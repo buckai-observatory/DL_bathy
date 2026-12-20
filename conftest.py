@@ -1,6 +1,6 @@
 """
 Ensures the repository root is on sys.path so test modules can
-`import losses` (and other top-level modules) regardless of how pytest
+`import dl_bathy` (and the wrapper scripts at the top level) regardless of how pytest
 is invoked (plain `pytest`, `python -m pytest`, or from a different cwd).
 """
 

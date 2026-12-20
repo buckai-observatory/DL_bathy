@@ -30,7 +30,7 @@ export OUTDIR="${OUTDIR:-/tmp/dl_bathy_smoke}"
 export LOGDIR="$REPO_ROOT/smoke-tests/logs"
 mkdir -p "$OUTDIR" "$LOGDIR"
 
-# Make `import inference` / `import losses` work without requiring an
+# Make `import dl_bathy` work without requiring an
 # editable install first.
 export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 

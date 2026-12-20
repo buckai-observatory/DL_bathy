@@ -130,10 +130,10 @@ so that typos fail loudly. The package has four parts:
   optional multi-GPU (`DataParallel`) support. After training it runs
   inference on the test set and writes per-patch prediction GeoTIFFs,
   error maps and aggregate metrics.
-- **`losses.py`** holds the five masked, depth-aware loss functions
+- **`dl_bathy.losses`** holds the five masked, depth-aware loss functions
   (RMSE, MAE, RPE, SWF and Huber), separate from the training loop so
   that they can be tested on their own.
-- **`inference.py`** rebuilds the trained model from the weights on the
+- **`dl_bathy.inference`** rebuilds the trained model from the weights on the
   Hugging Face Hub. `predict_depth` runs it on any array of Sentinel-2
   bands, and `predict_from_geoai_datacubes` fetches the imagery for an
   AOI and predicts depth in one call. A Colab notebook demonstrates this

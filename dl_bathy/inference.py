@@ -1,6 +1,6 @@
 """
-inference.py
-============
+dl_bathy.inference
+==================
 Inference-only entry point for the DL_bathy DeepLabV3+ satellite-derived
 bathymetry model. Loads a trained checkpoint from the Hugging Face Hub
 (no local weights needed) and runs prediction on Sentinel-2 L2A imagery.

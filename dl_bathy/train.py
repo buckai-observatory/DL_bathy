@@ -84,9 +84,9 @@ def log_params(params, log_dir):
 # LOSS FUNCTIONS
 # =============================================================================
 
-# Defined in losses.py so they can be unit-tested without the GDAL /
+# Defined in dl_bathy/losses.py so they can be unit-tested without the GDAL /
 # rasterio dependencies used elsewhere.
-from losses import (  # noqa: E402
+from dl_bathy.losses import (  # noqa: E402
     masked_sum_sse_and_count,
     masked_sum_abs_and_count,
     masked_sum_rpe_and_count,

@@ -1,4 +1,4 @@
-# Inference-only path (inference.py): load a pretrained checkpoint from
+# Inference-only path (dl_bathy.inference): load a pretrained checkpoint from
 # the Hugging Face Hub and run bathymetry prediction. No GDAL build
 # dependency, no pyTMD, no training-time deps.
 numpy
