@@ -16,6 +16,29 @@ Documentation website, with the API reference generated from the docstrings: <ht
 ## Data availability
 
 `Ground_Truth.zip` contains open bathymetry ground truth (Great Barrier Reef).
+It is a subset of a public depth model from Geoscience Australia:
+
+> Beaman, R. J. (2017). *AusBathyTopo (Great Barrier Reef) 30m 2017 - A
+> regional-scale depth model (20170025C)*, version of 10 November 2020, grid
+> Great Barrier Reef A. Geoscience Australia, Canberra.
+> <https://doi.org/10.4225/25/5a207b36022d2>
+
+The data are © Commonwealth of Australia (Geoscience Australia) and licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The MIT
+license of this repository does not cover `Ground_Truth.zip`; see
+[`Ground_Truth_LICENSE.md`](Ground_Truth_LICENSE.md) for its license and the
+notices that come with the source. The data are not for navigation.
+
+The three rasters in the zip were made from grid A as follows:
+
+- cut to the area 145.14–145.66° E, 14.26–14.56° S on the source's own
+  0.0003° (about 30 m) WGS 84 grid, without resampling;
+- every cell outside 0 to −30 m set to no data (NaN);
+- divided into three separate zones for training (south-west), validation
+  (north) and testing (south-east);
+- left in the source's vertical datum, which approximates mean sea level
+  (no conversion to EGM2008).
+
 Confidential/proprietary data used elsewhere in the associated paper has been
 removed and is not included in this repository.
 

@@ -47,10 +47,14 @@
   full site list and processing chain).
 - **Public reference subset**: an open subset of the ground-truth data
   is shipped in `Ground_Truth.zip` in the [DL_bathy](https://github.com/buckai-observatory/DL_bathy)
-  repository for reproducibility and demo purposes. The full training
-  dataset includes commercially licensed LiDAR that cannot be
-  redistributed; this is documented in the repo's `Data availability`
-  section.
+  repository for reproducibility and demo purposes. It is cut from
+  Geoscience Australia's 30 m depth model of the Great Barrier Reef
+  ([Beaman, 2017](https://doi.org/10.4225/25/5a207b36022d2), version of
+  10 November 2020), which is licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the MIT
+  license does not cover it. The full training dataset includes
+  commercially licensed LiDAR that cannot be redistributed; this is
+  documented in the repo's `Data availability` section.
 - **Sentinel-2 imagery**: L2A reflectance bands 1–12 (B01–B12). Cloud
   and shadow pixels are excluded via the SCL band during training.
 - **How the released weights' training data was made**: the Sentinel-2

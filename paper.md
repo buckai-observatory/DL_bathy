@@ -137,8 +137,8 @@ so that typos fail loudly. The package has four parts:
   Hugging Face Hub. `predict_depth` runs it on any array of Sentinel-2
   bands, and `predict_from_geoai_datacubes` fetches the imagery for an
   AOI and predicts depth in one call. A Colab notebook demonstrates this
-  path against the public Great Barrier Reef ground truth shipped in the
-  repository.
+  path against public Great Barrier Reef ground truth [@beaman2017gbr30],
+  a subset of which is shipped in the repository.
 
 The heavy dependencies are optional extras, so `sdb split` installs and
 runs without PyTorch, and a pixi lock file pins a tested environment for

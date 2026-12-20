@@ -9,6 +9,14 @@ uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 Anything landed on `main` since the last tagged release goes here until
 the next tag is cut.
 
+### Added
+
+- **Source and license of `Ground_Truth.zip`**: the README, the model card
+  and the paper now name its source, Geoscience Australia's 30 m depth model
+  of the Great Barrier Reef (Beaman, 2017, CC BY 4.0), and say how the three
+  rasters were made from it. `Ground_Truth_LICENSE.md` states that the MIT
+  license does not cover the zip and quotes the notices of the source.
+
 ### Changed
 
 - **`losses` and `inference` are now part of the package**: they moved from
